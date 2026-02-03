@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>台北 101 3D 場景</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; font-family: 'Microsoft JhengHei', Arial, sans-serif; }
+        canvas { display: block; }
+
+        #controls {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border-radius: 12px;
+            color: white;
+        }
+
+        #controls h3 {
+            margin-bottom: 15px;
+            font-size: 18px;
+            border-bottom: 1px solid rgba(255,255,255,0.3);
+            padding-bottom: 10px;
+        }
+
+        .weather-btn {
+            display: block;
+            width: 100%;
+            padding: 12px 20px;
+            margin: 8px 0;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+            transition: all 0.3s ease;
+        }
+
+        .weather-btn:hover {
+            transform: scale(1.05);
+        }
+
+        #sunny { background: linear-gradient(135deg, #f39c12, #f1c40f); color: #333; }
+        #rainy { background: linear-gradient(135deg, #3498db, #2980b9); color: white; }
+        #snowy { background: linear-gradient(135deg, #ecf0f1, #bdc3c7); color: #333; }
+
+        .weather-btn.active {
+            box-shadow: 0 0 15px rgba(255,255,255,0.8);
+            transform: scale(1.05);
+        }
+
+        #info {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(0,0,0,0.5);
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <h3>天氣控制</h3>
+        <button class="weather-btn active" id="sunny" onclick="setWeather('sunny')">☀️ 晴天</button>
+        <button class="weather-btn" id="rainy" onclick="setWeather('rainy')">🌧️ 下雨</button>
+        <button class="weather-btn" id="snowy" onclick="setWeather('snowy')">❄️ 下雪</button>
+    </div>
+    <div id="info">🖱️ 拖曳旋轉視角 | 滾輪縮放</div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        // Scene setup
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // OrbitControls for mouse rotation
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 100;
+        controls.maxDistance = 800;
+        controls.maxPolarAngle = Math.PI / 2.1;
+
+        // Camera position
+        camera.position.set(300, 200, 300);
+        controls.update();
+
+        // Weather state
+        let currentWeather = 'sunny';
+        let rainParticles = null;
+        let snowParticles = null;
+
+        // Collections for animations
+        const cars = [];
+        const people = [];
+
+        // ============== LIGHTING ==============
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1);
+        sunLight.position.set(200, 400, 200);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 10;
+        sunLight.shadow.camera.far = 1000;
+        sunLight.shadow.camera.left = -300;
+        sunLight.shadow.camera.right = 300;
+        sunLight.shadow.camera.top = 300;
+        sunLight.shadow.camera.bottom = -300;
+        scene.add(sunLight);
+
+        // ============== SKY ==============
+        function createSky(weather) {
+            scene.background = weather === 'sunny'
+                ? new THREE.Color(0x87CEEB)
+                : weather === 'rainy'
+                    ? new THREE.Color(0x4a5568)
+                    : new THREE.Color(0xc9d6df);
+        }
+        createSky('sunny');
+
+        // ============== GROUND ==============
+        const groundGeometry = new THREE.PlaneGeometry(1000, 1000);
+        const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x333333 });
+        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // ============== TAIPEI 101 ==============
+        function createTaipei101() {
+            const taipei101 = new THREE.Group();
+
+            // Base building (podium)
+            const baseGeometry = new THREE.BoxGeometry(60, 30, 60);
+            const baseMaterial = new THREE.MeshStandardMaterial({ color: 0x2c5f7c });
+            const base = new THREE.Mesh(baseGeometry, baseMaterial);
+            base.position.y = 15;
+            base.castShadow = true;
+            taipei101.add(base);
+
+            // 8 main sections (bamboo-like segments)
+            const sectionColors = [0x1a4a5e, 0x1f5a6e, 0x247a8e, 0x298a9e, 0x2e9aae, 0x33aabe, 0x38bace, 0x3dcade];
+            let currentY = 30;
+            let currentSize = 50;
+
+            for (let i = 0; i < 8; i++) {
+                const sectionHeight = 45 - i * 2;
+                const topSize = currentSize - 4;
+
+                // Main section body
+                const sectionGeometry = new THREE.BoxGeometry(currentSize, sectionHeight, currentSize);
+                const sectionMaterial = new THREE.MeshStandardMaterial({
+                    color: sectionColors[i],
+                    metalness: 0.3,
+                    roughness: 0.7
+                });
+                const section = new THREE.Mesh(sectionGeometry, sectionMaterial);
+                section.position.y = currentY + sectionHeight / 2;
+                section.castShadow = true;
+                taipei101.add(section);
+
+                // Decorative outward flare at top of each section
+                const flareGeometry = new THREE.BoxGeometry(currentSize + 8, 3, currentSize + 8);
+                const flareMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+                const flare = new THREE.Mesh(flareGeometry, flareMaterial);
+                flare.position.y = currentY + sectionHeight;
+                flare.castShadow = true;
+                taipei101.add(flare);
+
+                // Window lines
+                for (let w = 0; w < 4; w++) {
+                    const windowGeometry = new THREE.BoxGeometry(currentSize * 0.8, 2, 0.5);
+                    const windowMaterial = new THREE.MeshStandardMaterial({
+                        color: 0x88ccff,
+                        emissive: 0x222244,
+                        emissiveIntensity: 0.2
+                    });
+                    const windowLine = new THREE.Mesh(windowGeometry, windowMaterial);
+                    windowLine.position.y = currentY + sectionHeight * 0.25 * (w + 1);
+                    windowLine.position.z = currentSize / 2 + 0.3;
+                    taipei101.add(windowLine);
+
+                    const windowLine2 = windowLine.clone();
+                    windowLine2.position.z = -currentSize / 2 - 0.3;
+                    taipei101.add(windowLine2);
+
+                    const windowLine3 = windowLine.clone();
+                    windowLine3.rotation.y = Math.PI / 2;
+                    windowLine3.position.z = 0;
+                    windowLine3.position.x = currentSize / 2 + 0.3;
+                    taipei101.add(windowLine3);
+
+                    const windowLine4 = windowLine3.clone();
+                    windowLine4.position.x = -currentSize / 2 - 0.3;
+                    taipei101.add(windowLine4);
+                }
+
+                currentY += sectionHeight + 3;
+                currentSize = topSize;
+            }
+
+            // Top spire
+            const spireGeometry = new THREE.CylinderGeometry(2, 8, 60, 8);
+            const spireMaterial = new THREE.MeshStandardMaterial({
+                color: 0xcccccc,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+            const spire = new THREE.Mesh(spireGeometry, spireMaterial);
+            spire.position.y = currentY + 30;
+            spire.castShadow = true;
+            taipei101.add(spire);
+
+            // Spire antenna
+            const antennaGeometry = new THREE.CylinderGeometry(0.5, 1, 20, 6);
+            const antenna = new THREE.Mesh(antennaGeometry, spireMaterial);
+            antenna.position.y = currentY + 70;
+            taipei101.add(antenna);
+
+            return taipei101;
+        }
+
+        const taipei101 = createTaipei101();
+        scene.add(taipei101);
+
+        // ============== SURROUNDING BUILDINGS ==============
+        function createBuilding(width, height, depth, color, x, z) {
+            const geometry = new THREE.BoxGeometry(width, height, depth);
+            const material = new THREE.MeshStandardMaterial({ color: color });
+            const building = new THREE.Mesh(geometry, material);
+            building.position.set(x, height / 2, z);
+            building.castShadow = true;
+            building.receiveShadow = true;
+
+            // Add windows
+            const windowMaterial = new THREE.MeshStandardMaterial({
+                color: 0xffffcc,
+                emissive: 0x444422,
+                emissiveIntensity: 0.3
+            });
+
+            const floors = Math.floor(height / 10);
+            for (let f = 0; f < floors; f++) {
+                for (let w = 0; w < 3; w++) {
+                    const windowGeometry = new THREE.BoxGeometry(width * 0.2, 4, 0.5);
+                    const windowMesh = new THREE.Mesh(windowGeometry, windowMaterial);
+                    windowMesh.position.set(
+                        x + (w - 1) * (width * 0.3),
+                        f * 10 + 5,
+                        z + depth / 2 + 0.3
+                    );
+                    scene.add(windowMesh);
+                }
+            }
+
+            return building;
+        }
+
+        // Add surrounding buildings
+        const buildingConfigs = [
+            { w: 40, h: 80, d: 40, color: 0x5a6e7f, x: -120, z: 0 },
+            { w: 35, h: 60, d: 35, color: 0x7a8a9a, x: -120, z: 80 },
+            { w: 45, h: 100, d: 45, color: 0x4a5a6a, x: -120, z: -90 },
+            { w: 50, h: 120, d: 50, color: 0x6a7a8a, x: 0, z: -130 },
+            { w: 35, h: 70, d: 35, color: 0x8a9aaa, x: 80, z: -130 },
+            { w: 40, h: 90, d: 40, color: 0x5a7a8a, x: 130, z: -80 },
+            { w: 55, h: 110, d: 55, color: 0x4a6a7a, x: 130, z: 30 },
+            { w: 30, h: 50, d: 30, color: 0x7a9aaa, x: 130, z: 120 },
+            { w: 45, h: 85, d: 45, color: 0x6a8a9a, x: 50, z: 140 },
+            { w: 40, h: 75, d: 40, color: 0x5a8a9a, x: -60, z: 140 },
+            { w: 35, h: 55, d: 35, color: 0x7a8a8a, x: -140, z: 140 },
+        ];
+
+        buildingConfigs.forEach(config => {
+            const building = createBuilding(config.w, config.h, config.d, config.color, config.x, config.z);
+            scene.add(building);
+        });
+
+        // ============== PARKS ==============
+        function createPark(x, z, width, depth) {
+            const parkGroup = new THREE.Group();
+
+            // Grass
+            const grassGeometry = new THREE.PlaneGeometry(width, depth);
+            const grassMaterial = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+            const grass = new THREE.Mesh(grassGeometry, grassMaterial);
+            grass.rotation.x = -Math.PI / 2;
+            grass.position.set(x, 0.1, z);
+            grass.receiveShadow = true;
+            parkGroup.add(grass);
+
+            // Trees
+            const treeCount = Math.floor((width * depth) / 400);
+            for (let i = 0; i < treeCount; i++) {
+                const tree = createTree();
+                tree.position.set(
+                    x + (Math.random() - 0.5) * (width - 10),
+                    0,
+                    z + (Math.random() - 0.5) * (depth - 10)
+                );
+                parkGroup.add(tree);
+            }
+
+            return parkGroup;
+        }
+
+        function createTree() {
+            const tree = new THREE.Group();
+
+            // Trunk
+            const trunkGeometry = new THREE.CylinderGeometry(1, 1.5, 8, 8);
+            const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+            const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+            trunk.position.y = 4;
+            trunk.castShadow = true;
+            tree.add(trunk);
+
+            // Foliage (multiple spheres for a fuller look)
+            const foliageMaterial = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+
+            const foliage1 = new THREE.Mesh(new THREE.SphereGeometry(6, 8, 8), foliageMaterial);
+            foliage1.position.y = 12;
+            foliage1.castShadow = true;
+            tree.add(foliage1);
+
+            const foliage2 = new THREE.Mesh(new THREE.SphereGeometry(4, 8, 8), foliageMaterial);
+            foliage2.position.set(3, 10, 0);
+            tree.add(foliage2);
+
+            const foliage3 = new THREE.Mesh(new THREE.SphereGeometry(4, 8, 8), foliageMaterial);
+            foliage3.position.set(-3, 10, 2);
+            tree.add(foliage3);
+
+            return tree;
+        }
+
+        // Add parks
+        const park1 = createPark(100, 60, 50, 50);
+        scene.add(park1);
+
+        const park2 = createPark(-70, -60, 40, 40);
+        scene.add(park2);
+
+        const park3 = createPark(-150, -150, 60, 60);
+        scene.add(park3);
+
+        // ============== STREETS ==============
+        function createStreet(x, z, width, length, rotation = 0) {
+            const streetGeometry = new THREE.PlaneGeometry(width, length);
+            const streetMaterial = new THREE.MeshStandardMaterial({ color: 0x444444 });
+            const street = new THREE.Mesh(streetGeometry, streetMaterial);
+            street.rotation.x = -Math.PI / 2;
+            street.rotation.z = rotation;
+            street.position.set(x, 0.05, z);
+            street.receiveShadow = true;
+
+            // Road markings
+            const markingGeometry = new THREE.PlaneGeometry(1, length * 0.8);
+            const markingMaterial = new THREE.MeshStandardMaterial({ color: 0xFFFFFF });
+            const marking = new THREE.Mesh(markingGeometry, markingMaterial);
+            marking.rotation.x = -Math.PI / 2;
+            marking.rotation.z = rotation;
+            marking.position.set(x, 0.06, z);
+            scene.add(marking);
+
+            return street;
+        }
+
+        // Main streets
+        scene.add(createStreet(-60, 0, 20, 400));
+        scene.add(createStreet(70, 0, 20, 400));
+        scene.add(createStreet(0, 70, 400, 20, Math.PI / 2));
+        scene.add(createStreet(0, -70, 400, 20, Math.PI / 2));
+
+        // ============== CARS ==============
+        function createCar(color) {
+            const car = new THREE.Group();
+
+            // Body
+            const bodyGeometry = new THREE.BoxGeometry(8, 3, 4);
+            const bodyMaterial = new THREE.MeshStandardMaterial({ color: color });
+            const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+            body.position.y = 2;
+            body.castShadow = true;
+            car.add(body);
+
+            // Roof
+            const roofGeometry = new THREE.BoxGeometry(4, 2, 3.5);
+            const roof = new THREE.Mesh(roofGeometry, bodyMaterial);
+            roof.position.set(-0.5, 4, 0);
+            roof.castShadow = true;
+            car.add(roof);
+
+            // Wheels
+            const wheelGeometry = new THREE.CylinderGeometry(1, 1, 0.5, 16);
+            const wheelMaterial = new THREE.MeshStandardMaterial({ color: 0x111111 });
+
+            const wheelPositions = [
+                { x: 2.5, z: 2 },
+                { x: 2.5, z: -2 },
+                { x: -2.5, z: 2 },
+                { x: -2.5, z: -2 }
+            ];
+
+            wheelPositions.forEach(pos => {
+                const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
+                wheel.rotation.x = Math.PI / 2;
+                wheel.position.set(pos.x, 1, pos.z);
+                car.add(wheel);
+            });
+
+            // Headlights
+            const lightGeometry = new THREE.BoxGeometry(0.3, 0.8, 1);
+            const lightMaterial = new THREE.MeshStandardMaterial({
+                color: 0xFFFF99,
+                emissive: 0xFFFF00,
+                emissiveIntensity: 0.5
+            });
+            const headlight1 = new THREE.Mesh(lightGeometry, lightMaterial);
+            headlight1.position.set(4, 2, 1.2);
+            car.add(headlight1);
+            const headlight2 = new THREE.Mesh(lightGeometry, lightMaterial);
+            headlight2.position.set(4, 2, -1.2);
+            car.add(headlight2);
+
+            return car;
+        }
+
+        // Car paths
+        const carPaths = [
+            { startX: -60, startZ: -200, endX: -60, endZ: 200, axis: 'z' },
+            { startX: -60, startZ: 200, endX: -60, endZ: -200, axis: 'z' },
+            { startX: 70, startZ: -200, endX: 70, endZ: 200, axis: 'z' },
+            { startX: 70, startZ: 200, endX: 70, endZ: -200, axis: 'z' },
+            { startX: -200, startZ: 70, endX: 200, endZ: 70, axis: 'x' },
+            { startX: 200, startZ: 70, endX: -200, endZ: 70, axis: 'x' },
+            { startX: -200, startZ: -70, endX: 200, endZ: -70, axis: 'x' },
+            { startX: 200, startZ: -70, endX: -200, endZ: -70, axis: 'x' },
+        ];
+
+        const carColors = [0xff0000, 0x0000ff, 0xffff00, 0x00ff00, 0xff00ff, 0x00ffff, 0xffffff, 0xff8800];
+
+        carPaths.forEach((path, i) => {
+            const car = createCar(carColors[i % carColors.length]);
+            car.position.set(path.startX, 0, path.startZ);
+
+            if (path.axis === 'x') {
+                car.rotation.y = path.startX > path.endX ? Math.PI : 0;
+            } else {
+                car.rotation.y = path.startZ > path.endZ ? -Math.PI / 2 : Math.PI / 2;
+            }
+
+            car.userData = {
+                path: path,
+                speed: 0.3 + Math.random() * 0.3,
+                progress: Math.random()
+            };
+
+            scene.add(car);
+            cars.push(car);
+        });
+
+        // ============== PEOPLE ==============
+        function createPerson() {
+            const person = new THREE.Group();
+
+            // Random colors for variety
+            const skinColor = 0xffdbac;
+            const clothesColors = [0x3366cc, 0xcc3366, 0x66cc33, 0xcc6633, 0x333333, 0x6633cc];
+            const clothesColor = clothesColors[Math.floor(Math.random() * clothesColors.length)];
+
+            // Body
+            const bodyGeometry = new THREE.CylinderGeometry(0.8, 0.6, 3, 8);
+            const bodyMaterial = new THREE.MeshStandardMaterial({ color: clothesColor });
+            const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+            body.position.y = 3;
+            body.castShadow = true;
+            person.add(body);
+
+            // Head
+            const headGeometry = new THREE.SphereGeometry(0.7, 16, 16);
+            const headMaterial = new THREE.MeshStandardMaterial({ color: skinColor });
+            const head = new THREE.Mesh(headGeometry, headMaterial);
+            head.position.y = 5.2;
+            head.castShadow = true;
+            person.add(head);
+
+            // Legs
+            const legGeometry = new THREE.CylinderGeometry(0.25, 0.25, 2, 8);
+            const legMaterial = new THREE.MeshStandardMaterial({ color: 0x333366 });
+
+            const leftLeg = new THREE.Mesh(legGeometry, legMaterial);
+            leftLeg.position.set(0.3, 1, 0);
+            person.add(leftLeg);
+
+            const rightLeg = new THREE.Mesh(legGeometry, legMaterial);
+            rightLeg.position.set(-0.3, 1, 0);
+            person.add(rightLeg);
+
+            person.scale.set(0.8, 0.8, 0.8);
+            return person;
+        }
+
+        // Add people walking on sidewalks
+        const peoplePaths = [
+            { x1: -80, z1: -150, x2: -80, z2: 150 },
+            { x1: 90, z1: 150, x2: 90, z2: -150 },
+            { x1: -150, z1: 90, x2: 150, z2: 90 },
+            { x1: 150, z1: -90, x2: -150, z2: -90 },
+            { x1: 40, z1: 40, x2: 120, z2: 80 },
+            { x1: -50, z1: -40, x2: -100, z2: -80 },
+        ];
+
+        for (let i = 0; i < 20; i++) {
+            const person = createPerson();
+            const pathIndex = Math.floor(Math.random() * peoplePaths.length);
+            const path = peoplePaths[pathIndex];
+
+            person.userData = {
+                path: path,
+                speed: 0.02 + Math.random() * 0.03,
+                progress: Math.random()
+            };
+
+            scene.add(person);
+            people.push(person);
+        }
+
+        // ============== WEATHER EFFECTS ==============
+        function createRain() {
+            const rainGeometry = new THREE.BufferGeometry();
+            const rainCount = 15000;
+            const positions = new Float32Array(rainCount * 3);
+            const velocities = new Float32Array(rainCount);
+
+            for (let i = 0; i < rainCount; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 600;
+                positions[i * 3 + 1] = Math.random() * 400;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 600;
+                velocities[i] = 2 + Math.random() * 3;
+            }
+
+            rainGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            rainGeometry.setAttribute('velocity', new THREE.BufferAttribute(velocities, 1));
+
+            const rainMaterial = new THREE.PointsMaterial({
+                color: 0xaaaaaa,
+                size: 1.5,
+                transparent: true,
+                opacity: 0.6
+            });
+
+            const rain = new THREE.Points(rainGeometry, rainMaterial);
+            rain.visible = false;
+            return rain;
+        }
+
+        function createSnow() {
+            const snowGeometry = new THREE.BufferGeometry();
+            const snowCount = 10000;
+            const positions = new Float32Array(snowCount * 3);
+            const velocities = new Float32Array(snowCount * 3);
+
+            for (let i = 0; i < snowCount; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 600;
+                positions[i * 3 + 1] = Math.random() * 400;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 600;
+                velocities[i * 3] = (Math.random() - 0.5) * 0.5;
+                velocities[i * 3 + 1] = 0.3 + Math.random() * 0.5;
+                velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
+            }
+
+            snowGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            snowGeometry.setAttribute('velocity', new THREE.BufferAttribute(velocities, 3));
+
+            const snowMaterial = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 3,
+                transparent: true,
+                opacity: 0.8
+            });
+
+            const snow = new THREE.Points(snowGeometry, snowMaterial);
+            snow.visible = false;
+            return snow;
+        }
+
+        rainParticles = createRain();
+        scene.add(rainParticles);
+
+        snowParticles = createSnow();
+        scene.add(snowParticles);
+
+        // Weather control function
+        function setWeather(weather) {
+            currentWeather = weather;
+
+            // Update button states
+            document.querySelectorAll('.weather-btn').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(weather).classList.add('active');
+
+            // Update sky
+            createSky(weather);
+
+            // Update lighting
+            if (weather === 'sunny') {
+                sunLight.intensity = 1;
+                ambientLight.intensity = 0.4;
+            } else if (weather === 'rainy') {
+                sunLight.intensity = 0.3;
+                ambientLight.intensity = 0.3;
+            } else {
+                sunLight.intensity = 0.5;
+                ambientLight.intensity = 0.5;
+            }
+
+            // Toggle particles
+            rainParticles.visible = (weather === 'rainy');
+            snowParticles.visible = (weather === 'snowy');
+        }
+
+        // Make setWeather global
+        window.setWeather = setWeather;
+
+        // ============== ANIMATION LOOP ==============
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Update controls
+            controls.update();
+
+            // Animate cars
+            cars.forEach(car => {
+                const data = car.userData;
+                data.progress += data.speed * 0.01;
+
+                if (data.progress > 1) data.progress = 0;
+
+                if (data.path.axis === 'x') {
+                    car.position.x = data.path.startX + (data.path.endX - data.path.startX) * data.progress;
+                } else {
+                    car.position.z = data.path.startZ + (data.path.endZ - data.path.startZ) * data.progress;
+                }
+            });
+
+            // Animate people
+            people.forEach(person => {
+                const data = person.userData;
+                data.progress += data.speed * 0.01;
+
+                if (data.progress > 1) {
+                    data.progress = 0;
+                    // Swap direction
+                    const temp = { x1: data.path.x2, z1: data.path.z2, x2: data.path.x1, z2: data.path.z1 };
+                    data.path = temp;
+                }
+
+                person.position.x = data.path.x1 + (data.path.x2 - data.path.x1) * data.progress;
+                person.position.z = data.path.z1 + (data.path.z2 - data.path.z1) * data.progress;
+
+                // Face direction of movement
+                const angle = Math.atan2(data.path.x2 - data.path.x1, data.path.z2 - data.path.z1);
+                person.rotation.y = angle;
+
+                // Walking animation (bobbing)
+                person.position.y = Math.abs(Math.sin(data.progress * 50)) * 0.3;
+            });
+
+            // Animate rain
+            if (rainParticles.visible) {
+                const positions = rainParticles.geometry.attributes.position.array;
+                const velocities = rainParticles.geometry.attributes.velocity.array;
+
+                for (let i = 0; i < positions.length / 3; i++) {
+                    positions[i * 3 + 1] -= velocities[i];
+
+                    if (positions[i * 3 + 1] < 0) {
+                        positions[i * 3 + 1] = 400;
+                        positions[i * 3] = (Math.random() - 0.5) * 600;
+                        positions[i * 3 + 2] = (Math.random() - 0.5) * 600;
+                    }
+                }
+                rainParticles.geometry.attributes.position.needsUpdate = true;
+            }
+
+            // Animate snow
+            if (snowParticles.visible) {
+                const positions = snowParticles.geometry.attributes.position.array;
+                const velocities = snowParticles.geometry.attributes.velocity.array;
+
+                for (let i = 0; i < positions.length / 3; i++) {
+                    positions[i * 3] += velocities[i * 3] * Math.sin(Date.now() * 0.001 + i);
+                    positions[i * 3 + 1] -= velocities[i * 3 + 1];
+                    positions[i * 3 + 2] += velocities[i * 3 + 2] * Math.cos(Date.now() * 0.001 + i);
+
+                    if (positions[i * 3 + 1] < 0) {
+                        positions[i * 3 + 1] = 400;
+                        positions[i * 3] = (Math.random() - 0.5) * 600;
+                        positions[i * 3 + 2] = (Math.random() - 0.5) * 600;
+                    }
+                }
+                snowParticles.geometry.attributes.position.needsUpdate = true;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Start animation
+        animate();
+    </script>
+</body>
+</html>
